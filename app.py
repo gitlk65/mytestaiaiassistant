@@ -324,4 +324,3 @@ else:
         with st.container(border=True):
             st.markdown(f"**Q{item['number']}:** {item['question']}")
             st.markdown(f"**Answer:**\n\n{item['answer']}")
-```[cite: 2, 3]
