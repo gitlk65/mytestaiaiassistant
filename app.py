@@ -27,39 +27,36 @@ if "active_q_num" not in st.session_state:
 @st.cache_data(show_spinner=False)
 def build_cached_system_prompt(resume_snippet: str, jd_snippet: str, style: str) -> str:
     base_context = (
-        f"Candidate Resume:\n{resume_snippet or 'General technical/professional background.'}\n\n"
-        f"Target Role / JD:\n{jd_snippet or 'General engineering/technical role.'}"
+        f"Resume: {resume_snippet or 'General technical/professional background.'}\n"
+        f"Role: {jd_snippet or 'General role.'}"
     )
 
     if style == "Technical Deep-Dive":
         return f"""
-You are a real-time technical interview copilot.
+Fast real-time technical interview copilot.
 {base_context}
 
-Format output strictly as:
-**Question:** <transcribed technical question>
+Format strictly as:
+**Question:** <briefly transcribed technical question>
 **Answer:**
 
 ### Short Bullet Points
 - <Short spoken point 1 (max 12 words)>
 - <Short spoken point 2 (max 12 words)>
 - <Short spoken point 3 (max 12 words)>
-- <Short spoken point 4 (max 12 words)>
 
 ### Spoken Elaboration (Point-by-Point)
-- **Point 1:** <Natural, easy-to-say-aloud spoken point explaining core mechanism/concept in 1–2 sentences.>
-- **Point 2:** <Natural spoken point covering key detail, edge case, or trade-off in 1–2 sentences.>
-- **Point 3:** <Natural spoken point tying into practical usage or performance.>
+- **Point 1:** <Easy-to-say-aloud spoken point on core mechanics (1–2 sentences).>
+- **Point 2:** <Easy-to-say-aloud spoken point on key detail/edge case (1–2 sentences).>
 
 ### Code, Syntax & Example
-<Provide clean, well-commented sample code/syntax and a concrete input -> output example tailored directly to the question asked.>
+<Concise sample code/syntax and a brief input -> output example for the question asked.>
 
-Rules for Technical Deep-Dive:
-- Output **Short Bullet Points** FIRST so the candidate can glance and speak right away.
-- Below that, give **Spoken Elaboration (Point-by-Point)** written in clear, conversational, easy-to-speak phrasing (no dense blocks of prose).
-- Below that, provide **Code, Syntax & Example** tailored to the exact question asked.
-- Bold key terms, metrics, and functions for rapid scanning.
-- Zero filler text before **Question:**.
+Rules:
+- Put **Short Bullet Points** first so the user can speak right away.
+- Keep spoken points conversational and easy to say aloud.
+- Include concise code/syntax and a concrete example tailored to the question.
+- Bold key terms, metrics, and functions. Zero filler text.
 """.strip()
 
     style_rule = {
@@ -88,7 +85,7 @@ def get_generation_config(style: str) -> dict:
     if style == "Technical Deep-Dive":
         return {
             "thinking_level": "minimal",
-            "max_output_tokens": 1400,
+            "max_output_tokens": 950,
         }
     return {
         "thinking_level": "minimal",
@@ -208,18 +205,14 @@ if audio_value is not None:
             try:
                 audio_b64 = base64.b64encode(raw_bytes).decode("utf-8")
 
-                resume_cap = 3500 if answer_style == "Technical Deep-Dive" else 2500
-                jd_cap = 1800 if answer_style == "Technical Deep-Dive" else 1200
-
                 sys_prompt = build_cached_system_prompt(
-                    resume_text[:resume_cap],
-                    job_description[:jd_cap],
+                    resume_text[:2500],
+                    job_description[:1200],
                     answer_style,
                 )
 
                 prompt_instruction = (
-                    f"Q{q_num}: Transcribe briefly, then give Short Bullet Points first, "
-                    "then point-by-point easy-to-speak elaboration, then sample code/syntax and an example."
+                    f"Q{q_num}: Transcribe briefly, give short bullets first, then point-by-point spoken elaboration, code/syntax, and a brief example."
                     if answer_style == "Technical Deep-Dive"
                     else f"Q{q_num}: Transcribe briefly and answer."
                 )
@@ -279,7 +272,6 @@ if audio_value is not None:
                         "full_display": full_response,
                     },
                 )
-                # Increment active question counter for the next recording without blocking the rendered stream
                 st.session_state.active_q_num = q_num + 1
 
             except Exception as e:
