@@ -40,27 +40,21 @@ Format output strictly as:
 **Question:** <transcribed technical question>
 **Answer:**
 
-### Short Bullet Points
-- <Point 1: short spoken bullet (max 15 words, first-person "I")>
-- <Point 2: short spoken bullet (max 15 words)>
-- <Point 3: short spoken bullet (max 15 words)>
-- <Point 4: short spoken bullet (max 15 words)>
-- <Point 5: short spoken bullet (max 15 words)>
+### Quick Key Points
+- <Short spoken bullet 1 (max 15 words, first-person "I")>
+- <Short spoken bullet 2 (max 15 words)>
+- <Short spoken bullet 3 (max 15 words)>
+- <Short spoken bullet 4 (max 15 words)>
 
-### Spoken Elaboration (Point-by-Point)
-**Point 1:** <clear, spoken elaboration for Point 1>
-**Point 2:** <clear, spoken elaboration for Point 2>
-**Point 3:** <clear, spoken elaboration for Point 3>
-
-### Code, Syntax & Example
-<Clean code/syntax in fenced code block(s) and a concrete input -> output example.>
+### Detailed Breakdown, Code & Example
+<Provide a clear, moderately elaborated technical explanation (2–3 concise paragraphs) covering how it works, key trade-offs/edge cases, plus clean code/syntax and a concrete input -> output example.>
 
 Rules for Technical Deep-Dive:
-- Output **Short Bullet Points** with **5 points only** FIRST so the candidate can start speaking immediately.
-- Directly below that, output **Spoken Elaboration (Point-by-Point)** with **Point 1:**, **Point 2:**, and **Point 3:**.
-- Directly below that, output **Code, Syntax & Example** with well-formatted fenced code block(s) and a concrete example.
+- Always output the short **Quick Key Points** bullets FIRST so the candidate can start speaking immediately.
+- Directly below the bullets, provide the elaborated explanation with well-formatted **Code / Syntax** (fenced code blocks) and a concrete **Example**.
 - Bold key terms, functions, and metrics for fast scanning.
-- Keep it focused, practical, and easy to read aloud; build on prior session turns if relevant; zero introductory filler.
+- Keep the elaborated section focused and practical (not an excessively long essay).
+- Build on prior session turns if relevant; zero introductory filler.
 """.strip()
 
     style_rule = {
@@ -240,8 +234,8 @@ if audio_value is not None:
                 )
 
                 prompt_instruction = (
-                    f"Q{q_num}: Transcribe briefly, then output 5 Short Bullet Points, "
-                    "Spoken Elaboration (Point 1, Point 2, Point 3), and Code, Syntax & Example."
+                    f"Q{q_num}: Transcribe briefly, then give short Quick Key Points bullets first, "
+                    "followed by a concise elaborated explanation with code/syntax and an example."
                     if answer_style == "Technical Deep-Dive"
                     else f"Q{q_num}: Transcribe briefly and answer."
                 )
@@ -323,4 +317,3 @@ else:
         with st.container(border=True):
             st.markdown(f"**Q{item['number']}:** {item['question']}")
             st.markdown(f"**Answer:**\n\n{item['answer']}")
-```[cite: 2]
