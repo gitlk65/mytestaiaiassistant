@@ -48,16 +48,16 @@ Format output strictly as:
 - <Point 5: short spoken bullet (max 15 words)>
 
 ### Spoken Elaboration (Point-by-Point)
-**Point 1:** <Clear, natural spoken elaboration covering core mechanics/concept>
-**Point 2:** <Clear, natural spoken elaboration covering architecture, flow, or implementation>
-**Point 3:** <Clear, natural spoken elaboration covering trade-offs, edge cases, or scaling>
+- **Point 1:** <Clear, natural spoken elaboration covering core mechanics/concept>
+- **Point 2:** <Clear, natural spoken elaboration covering architecture, flow, or implementation>
+- **Point 3:** <Clear, natural spoken elaboration covering trade-offs, edge cases, or scaling>
 
 ### Code, Syntax & Example
 <Clean syntax/code block plus a concrete input -> output or real-world example>
 
 Rules for Technical Deep-Dive:
 - Always output **Short Bullet Points** FIRST with strictly **5 bullet points** so the candidate can start speaking immediately.
-- Follow with **Spoken Elaboration (Point-by-Point)** using exact labels **Point 1:**, **Point 2:**, and **Point 3:** in natural, first-person spoken phrasing.
+- Follow with **Spoken Elaboration (Point-by-Point)** formatted as **3 separate bullet points** (`- **Point 1:** ...`, `- **Point 2:** ...`, `- **Point 3:** ...`), each on its own line in natural, first-person spoken phrasing.
 - End with **Code, Syntax & Example** containing a well-formatted fenced code block and a concrete example.
 - Bold key terms, functions, and metrics for fast scanning.
 - Keep responses concise, practical, and free of introductory filler; build on prior session turns when relevant.
@@ -241,7 +241,8 @@ if audio_value is not None:
 
                 prompt_instruction = (
                     f"Q{q_num}: Transcribe briefly, then output 5 Short Bullet Points, "
-                    "Spoken Elaboration (Point 1:, Point 2:, Point 3:), and Code, Syntax & Example."
+                    "Spoken Elaboration (Point-by-Point) as 3 separate bullet points (- **Point 1:**, - **Point 2:**, - **Point 3:**), "
+                    "and Code, Syntax & Example."
                     if answer_style == "Technical Deep-Dive"
                     else f"Q{q_num}: Transcribe briefly and answer."
                 )
@@ -323,3 +324,4 @@ else:
         with st.container(border=True):
             st.markdown(f"**Q{item['number']}:** {item['question']}")
             st.markdown(f"**Answer:**\n\n{item['answer']}")
+```[cite: 2, 3]
