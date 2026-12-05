@@ -1,5 +1,7 @@
 import base64
 import hashlib
+import io
+import wave
 import streamlit as st
 from google import genai
 from pypdf import PdfReader
@@ -11,7 +13,7 @@ st.set_page_config(
 )
 
 st.title("🦜 Real-Time AI Interview Assistant")
-st.caption("Click record, ask the question, and stop recording—the answer streams immediately.")
+st.caption("Click record, ask the question, and stop recording—the answer streams automatically.")
 
 # --- SESSION STATE ---
 if "history" not in st.session_state:
@@ -20,43 +22,39 @@ if "last_interaction_id" not in st.session_state:
     st.session_state.last_interaction_id = None
 if "last_processed_hash" not in st.session_state:
     st.session_state.last_processed_hash = None
-if "active_q_num" not in st.session_state:
-    st.session_state.active_q_num = 1
 
 
 @st.cache_data(show_spinner=False)
 def build_cached_system_prompt(resume_snippet: str, jd_snippet: str, style: str) -> str:
     base_context = (
-        f"Resume: {resume_snippet or 'General technical/professional background.'}\n"
-        f"Role: {jd_snippet or 'General role.'}"
+        f"Candidate Resume:\n{resume_snippet or 'General technical/professional background.'}\n\n"
+        f"Target Role / JD:\n{jd_snippet or 'General engineering/technical role.'}"
     )
 
     if style == "Technical Deep-Dive":
         return f"""
-Fast real-time technical interview copilot.
+You are a real-time technical interview copilot.
 {base_context}
 
-Format strictly as:
-**Question:** <briefly transcribed technical question>
+Format output strictly as:
+**Question:** <transcribed technical question>
 **Answer:**
 
-### Short Bullet Points
-- <Short spoken point 1 (max 12 words)>
-- <Short spoken point 2 (max 12 words)>
-- <Short spoken point 3 (max 12 words)>
+### Quick Key Points
+- <Short spoken bullet 1 (max 15 words, first-person "I")>
+- <Short spoken bullet 2 (max 15 words)>
+- <Short spoken bullet 3 (max 15 words)>
+- <Short spoken bullet 4 (max 15 words)>
 
-### Spoken Elaboration (Point-by-Point)
-- **Point 1:** <Easy-to-say-aloud spoken point on core mechanics (1–2 sentences).>
-- **Point 2:** <Easy-to-say-aloud spoken point on key detail/edge case (1–2 sentences).>
+### Detailed Breakdown, Code & Example
+<Provide a clear, moderately elaborated technical explanation (2–3 concise paragraphs) covering how it works, key trade-offs/edge cases, plus clean code/syntax and a concrete input -> output example.>
 
-### Code, Syntax & Example
-<Concise sample code/syntax and a brief input -> output example for the question asked.>
-
-Rules:
-- Put **Short Bullet Points** first so the user can speak right away.
-- Keep spoken points conversational and easy to say aloud.
-- Include concise code/syntax and a concrete example tailored to the question.
-- Bold key terms, metrics, and functions. Zero filler text.
+Rules for Technical Deep-Dive:
+- Always output the short **Quick Key Points** bullets FIRST so the candidate can start speaking immediately.
+- Directly below the bullets, provide the elaborated explanation with well-formatted **Code / Syntax** (fenced code blocks) and a concrete **Example**.
+- Bold key terms, functions, and metrics for fast scanning.
+- Keep the elaborated section focused and practical (not an excessively long essay).
+- Build on prior session turns if relevant; zero introductory filler.
 """.strip()
 
     style_rule = {
@@ -85,12 +83,48 @@ def get_generation_config(style: str) -> dict:
     if style == "Technical Deep-Dive":
         return {
             "thinking_level": "minimal",
-            "max_output_tokens": 950,
+            "max_output_tokens": 1300,
         }
     return {
         "thinking_level": "minimal",
         "max_output_tokens": 450,
     }
+
+
+def optimize_wav_for_speech(raw_bytes: bytes) -> tuple[bytes, str]:
+    """Convert WAV to 16 kHz mono 16-bit PCM to speed up upload; fallback to original."""
+    try:
+        with wave.open(io.BytesIO(raw_bytes), "rb") as wf:
+            channels = wf.getnchannels()
+            sample_width = wf.getsampwidth()
+            sample_rate = wf.getframerate()
+            frames = wf.readframes(wf.getnframes())
+
+        if channels == 1 and sample_width == 2 and sample_rate == 16000:
+            return raw_bytes, "audio/wav"
+
+        if sample_width == 2 and channels >= 1 and sample_rate > 0:
+            import numpy as np
+
+            samples = np.frombuffer(frames, dtype=np.int16)
+            if channels > 1:
+                samples = samples.reshape(-1, channels).mean(axis=1).astype(np.int16)
+            if sample_rate != 16000 and len(samples) > 0:
+                target_len = max(1, int(round(len(samples) * 16000 / sample_rate)))
+                old_idx = np.linspace(0, len(samples) - 1, num=len(samples))
+                new_idx = np.linspace(0, len(samples) - 1, num=target_len)
+                samples = np.interp(new_idx, old_idx, samples).astype(np.int16)
+
+            out_buf = io.BytesIO()
+            with wave.open(out_buf, "wb") as out_wf:
+                out_wf.setnchannels(1)
+                out_wf.setsampwidth(2)
+                out_wf.setframerate(16000)
+                out_wf.writeframes(samples.tobytes())
+            return out_buf.getvalue(), "audio/wav"
+    except Exception:
+        pass
+    return raw_bytes, "audio/wav"
 
 
 # --- SIDEBAR: Configuration & Context ---
@@ -132,7 +166,6 @@ with st.sidebar:
         st.session_state.history = []
         st.session_state.last_interaction_id = None
         st.session_state.last_processed_hash = None
-        st.session_state.active_q_num = 1
         st.rerun()
 
 # --- MAIN AREA: Live Assistant ---
@@ -141,13 +174,13 @@ if not api_key:
     st.stop()
 
 client = genai.Client(api_key=api_key)
-q_num = st.session_state.active_q_num
+q_num = len(st.session_state.history) + 1
 
 col1, col2 = st.columns([1, 1.3], gap="large")
 
 with col1:
     st.subheader(f"🎙️ Record Question #{q_num}")
-    st.markdown("Click record, ask the question, and click **Stop**.")
+    st.markdown("Start recording, then **stop** right when the question finishes.")
     audio_value = st.audio_input(
         f"Record Question #{q_num}",
         key=f"audio_q_{q_num}",
@@ -169,30 +202,14 @@ def extract_interaction_id(event) -> str | None:
     return None
 
 
-def parse_qa(text: str, current_q: int) -> tuple[str, str]:
+def parse_qa(text: str) -> tuple[str, str]:
     q_marker = "**Question:**"
     a_marker = "**Answer:**"
     if q_marker in text and a_marker in text:
         after_q = text.split(q_marker, 1)[1]
         q_part, a_part = after_q.split(a_marker, 1)
         return q_part.strip(), a_part.strip()
-    return f"Audio Question #{current_q}", text.strip()
-
-
-history_placeholder = st.empty()
-
-
-def render_history():
-    with history_placeholder.container():
-        st.divider()
-        st.subheader("Previous Questions in This Session")
-        if not st.session_state.history:
-            st.caption("No questions asked yet. Record and stop to generate your first question and answer.")
-        else:
-            for item in st.session_state.history:
-                with st.container(border=True):
-                    st.markdown(f"**Q{item['number']}:** {item['question']}")
-                    st.markdown(f"**Answer:**\n\n{item['answer']}")
+    return f"Audio Question #{q_num}", text.strip()
 
 
 if audio_value is not None:
@@ -203,16 +220,22 @@ if audio_value is not None:
         st.session_state.last_processed_hash = audio_hash
         with col2:
             try:
-                audio_b64 = base64.b64encode(raw_bytes).decode("utf-8")
+                answer_container.markdown("_Sending audio..._")
+                opt_bytes, mime = optimize_wav_for_speech(raw_bytes)
+                audio_b64 = base64.b64encode(opt_bytes).decode("utf-8")
+
+                resume_cap = 3500 if answer_style == "Technical Deep-Dive" else 2500
+                jd_cap = 1800 if answer_style == "Technical Deep-Dive" else 1200
 
                 sys_prompt = build_cached_system_prompt(
-                    resume_text[:2500],
-                    job_description[:1200],
+                    resume_text[:resume_cap],
+                    job_description[:jd_cap],
                     answer_style,
                 )
 
                 prompt_instruction = (
-                    f"Q{q_num}: Transcribe briefly, give short bullets first, then point-by-point spoken elaboration, code/syntax, and a brief example."
+                    f"Q{q_num}: Transcribe briefly, then give short Quick Key Points bullets first, "
+                    "followed by a concise elaborated explanation with code/syntax and an example."
                     if answer_style == "Technical Deep-Dive"
                     else f"Q{q_num}: Transcribe briefly and answer."
                 )
@@ -225,7 +248,7 @@ if audio_value is not None:
                     {
                         "type": "audio",
                         "data": audio_b64,
-                        "mime_type": "audio/wav",
+                        "mime_type": mime,
                     },
                 ]
 
@@ -262,7 +285,7 @@ if audio_value is not None:
                 if captured_id:
                     st.session_state.last_interaction_id = captured_id
 
-                parsed_q, parsed_a = parse_qa(full_response, q_num)
+                parsed_q, parsed_a = parse_qa(full_response)
                 st.session_state.history.insert(
                     0,
                     {
@@ -272,7 +295,7 @@ if audio_value is not None:
                         "full_display": full_response,
                     },
                 )
-                st.session_state.active_q_num = q_num + 1
+                st.rerun()
 
             except Exception as e:
                 err = str(e)
@@ -283,4 +306,14 @@ if audio_value is not None:
                 else:
                     st.error(f"Error generating response: {e}")
 
-render_history()
+# --- PREVIOUS QUESTIONS SECTION ---
+st.divider()
+st.subheader("Previous Questions in This Session")
+
+if not st.session_state.history:
+    st.caption("No questions asked yet. Record and stop to generate your first question and answer.")
+else:
+    for item in st.session_state.history:
+        with st.container(border=True):
+            st.markdown(f"**Q{item['number']}:** {item['question']}")
+            st.markdown(f"**Answer:**\n\n{item['answer']}")
