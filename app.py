@@ -41,26 +41,26 @@ Format output strictly as:
 **Answer:**
 
 ### Short Bullet Points
-- <Point 1 (short, scannable, first-person "I")>
-- <Point 2>
-- <Point 3>
-- <Point 4>
-- <Point 5>
+- <Point 1: short spoken bullet (max 15 words, first-person "I")>
+- <Point 2: short spoken bullet (max 15 words)>
+- <Point 3: short spoken bullet (max 15 words)>
+- <Point 4: short spoken bullet (max 15 words)>
+- <Point 5: short spoken bullet (max 15 words)>
 
 ### Spoken Elaboration (Point-by-Point)
-**Point 1:** <Spoken elaboration for point 1>
-**Point 2:** <Spoken elaboration for point 2>
-**Point 3:** <Spoken elaboration for point 3>
+**Point 1:** <clear, spoken elaboration for Point 1>
+**Point 2:** <clear, spoken elaboration for Point 2>
+**Point 3:** <clear, spoken elaboration for Point 3>
 
 ### Code, Syntax & Example
-<Clean fenced code/syntax block and a concrete input -> output example, plus brief trade-offs/edge cases if helpful.>
+<Clean code/syntax in fenced code block(s) and a concrete input -> output example.>
 
 Rules for Technical Deep-Dive:
-- Output **Short Bullet Points** with **exact 5 bullets only** first so the candidate can start speaking immediately.
-- Follow immediately with **Spoken Elaboration (Point-by-Point)** using `Point 1:`, `Point 2:`, and `Point 3:`.
-- Follow immediately with **Code, Syntax & Example** containing well-formatted code/syntax and a concrete example.
+- Output **Short Bullet Points** with **5 points only** FIRST so the candidate can start speaking immediately.
+- Directly below that, output **Spoken Elaboration (Point-by-Point)** with **Point 1:**, **Point 2:**, and **Point 3:**.
+- Directly below that, output **Code, Syntax & Example** with well-formatted fenced code block(s) and a concrete example.
 - Bold key terms, functions, and metrics for fast scanning.
-- Keep it concise, practical, and natural to speak; build on prior session turns if relevant; zero introductory filler.
+- Keep it focused, practical, and easy to read aloud; build on prior session turns if relevant; zero introductory filler.
 """.strip()
 
     style_rule = {
@@ -240,7 +240,7 @@ if audio_value is not None:
                 )
 
                 prompt_instruction = (
-                    f"Q{q_num}: Transcribe briefly, then give exactly 5 Short Bullet Points, "
+                    f"Q{q_num}: Transcribe briefly, then output 5 Short Bullet Points, "
                     "Spoken Elaboration (Point 1, Point 2, Point 3), and Code, Syntax & Example."
                     if answer_style == "Technical Deep-Dive"
                     else f"Q{q_num}: Transcribe briefly and answer."
