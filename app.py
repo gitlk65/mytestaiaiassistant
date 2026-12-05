@@ -40,21 +40,27 @@ Format output strictly as:
 **Question:** <transcribed technical question>
 **Answer:**
 
-### Quick Key Points
-- <Short spoken bullet 1 (max 15 words, first-person "I")>
-- <Short spoken bullet 2 (max 15 words)>
-- <Short spoken bullet 3 (max 15 words)>
-- <Short spoken bullet 4 (max 15 words)>
+### Short Bullet Points
+- <Point 1: short spoken bullet (max 15 words, first-person "I")>
+- <Point 2: short spoken bullet (max 15 words)>
+- <Point 3: short spoken bullet (max 15 words)>
+- <Point 4: short spoken bullet (max 15 words)>
+- <Point 5: short spoken bullet (max 15 words)>
 
-### Detailed Breakdown, Code & Example
-<Provide a clear, moderately elaborated technical explanation (2–3 concise paragraphs) covering how it works, key trade-offs/edge cases, plus clean code/syntax and a concrete input -> output example.>
+### Spoken Elaboration (Point-by-Point)
+**Point 1:** <Clear, natural spoken elaboration covering core mechanics/concept>
+**Point 2:** <Clear, natural spoken elaboration covering architecture, flow, or implementation>
+**Point 3:** <Clear, natural spoken elaboration covering trade-offs, edge cases, or scaling>
+
+### Code, Syntax & Example
+<Clean syntax/code block plus a concrete input -> output or real-world example>
 
 Rules for Technical Deep-Dive:
-- Always output the short **Quick Key Points** bullets FIRST so the candidate can start speaking immediately.
-- Directly below the bullets, provide the elaborated explanation with well-formatted **Code / Syntax** (fenced code blocks) and a concrete **Example**.
+- Always output **Short Bullet Points** FIRST with strictly **5 bullet points** so the candidate can start speaking immediately.
+- Follow with **Spoken Elaboration (Point-by-Point)** using exact labels **Point 1:**, **Point 2:**, and **Point 3:** in natural, first-person spoken phrasing.
+- End with **Code, Syntax & Example** containing a well-formatted fenced code block and a concrete example.
 - Bold key terms, functions, and metrics for fast scanning.
-- Keep the elaborated section focused and practical (not an excessively long essay).
-- Build on prior session turns if relevant; zero introductory filler.
+- Keep responses concise, practical, and free of introductory filler; build on prior session turns when relevant.
 """.strip()
 
     style_rule = {
@@ -83,7 +89,7 @@ def get_generation_config(style: str) -> dict:
     if style == "Technical Deep-Dive":
         return {
             "thinking_level": "minimal",
-            "max_output_tokens": 1300,
+            "max_output_tokens": 1500,
         }
     return {
         "thinking_level": "minimal",
@@ -234,8 +240,8 @@ if audio_value is not None:
                 )
 
                 prompt_instruction = (
-                    f"Q{q_num}: Transcribe briefly, then give short Quick Key Points bullets first, "
-                    "followed by a concise elaborated explanation with code/syntax and an example."
+                    f"Q{q_num}: Transcribe briefly, then output 5 Short Bullet Points, "
+                    "Spoken Elaboration (Point 1:, Point 2:, Point 3:), and Code, Syntax & Example."
                     if answer_style == "Technical Deep-Dive"
                     else f"Q{q_num}: Transcribe briefly and answer."
                 )
