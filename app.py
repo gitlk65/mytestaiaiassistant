@@ -6,22 +6,50 @@ import streamlit as st
 from google import genai
 from pypdf import PdfReader
 
+APP_PASSWORD = "Lk1965"
+
 st.set_page_config(
     page_title="Interview Copilot Prototype",
     page_icon="🦜",
     layout="wide",
 )
 
-st.title("🦜 Real-Time AI Interview Assistant")
-st.caption("Click record, ask the question, and stop recording—the answer streams automatically.")
-
 # --- SESSION STATE ---
+if "authenticated" not in st.session_state:
+    st.session_state.authenticated = False
 if "history" not in st.session_state:
     st.session_state.history = []
 if "last_interaction_id" not in st.session_state:
     st.session_state.last_interaction_id = None
 if "last_processed_hash" not in st.session_state:
     st.session_state.last_processed_hash = None
+
+
+def check_password() -> None:
+    if st.session_state.authenticated:
+        return
+
+    st.title("🔒 Protected Access")
+    st.caption("Enter the app password to continue.")
+
+    with st.form("password_form", clear_on_submit=False):
+        entered_password = st.text_input("App Password", type="password")
+        submitted = st.form_submit_button("Unlock App")
+
+        if submitted:
+            if entered_password == APP_PASSWORD:
+                st.session_state.authenticated = True
+                st.rerun()
+            else:
+                st.error("Incorrect password. Please try again.")
+
+    st.stop()
+
+
+check_password()
+
+st.title("🦜 Real-Time AI Interview Assistant")
+st.caption("Click record, ask the question, and stop recording—the answer streams automatically.")
 
 
 @st.cache_data(show_spinner=False)
@@ -172,6 +200,10 @@ with st.sidebar:
         st.session_state.history = []
         st.session_state.last_interaction_id = None
         st.session_state.last_processed_hash = None
+        st.rerun()
+
+    if st.button("🔒 Lock App", use_container_width=True):
+        st.session_state.authenticated = False
         st.rerun()
 
 # --- MAIN AREA: Live Assistant ---
