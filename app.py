@@ -2,6 +2,7 @@ import base64
 import hashlib
 import io
 import wave
+import numpy as np
 import streamlit as st
 from google import genai
 from pypdf import PdfReader
@@ -106,8 +107,6 @@ def optimize_wav_for_speech(raw_bytes: bytes) -> tuple[bytes, str]:
             return raw_bytes, "audio/wav"
 
         if sample_width == 2 and channels >= 1 and sample_rate > 0:
-            import numpy as np
-
             samples = np.frombuffer(frames, dtype=np.int16)
             if channels > 1:
                 samples = samples.reshape(-1, channels).mean(axis=1).astype(np.int16)
@@ -216,13 +215,13 @@ def parse_qa(text: str) -> tuple[str, str]:
 
 if audio_value is not None:
     raw_bytes = audio_value.getvalue()
-    audio_hash = hashlib.sha256(raw_bytes).hexdigest()
+    audio_hash = hashlib.sha256(raw_bytes).hexdigest() if raw_bytes else None
 
-    if raw_bytes and audio_hash != st.session_state.last_processed_hash:
+    if audio_hash and audio_hash != st.session_state.last_processed_hash:
         st.session_state.last_processed_hash = audio_hash
         with col2:
             try:
-                answer_container.markdown("_Sending audio..._")
+                answer_container.markdown("_Streaming answer..._")
                 opt_bytes, mime = optimize_wav_for_speech(raw_bytes)
                 audio_b64 = base64.b64encode(opt_bytes).decode("utf-8")
 
