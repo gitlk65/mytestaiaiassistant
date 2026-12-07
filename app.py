@@ -24,21 +24,6 @@ if "last_processed_hash" not in st.session_state:
     st.session_state.last_processed_hash = None
 
 
-@st.cache_resource(show_spinner=False)
-def get_genai_client(api_key: str) -> genai.Client:
-    """Cache client connection to eliminate initialization latency on stop-mic."""
-    return genai.Client(api_key=api_key)
-
-
-@st.cache_data(show_spinner=False)
-def extract_pdf_text(file_bytes: bytes) -> str:
-    """Cache PDF parsing so reruns don't re-read the PDF."""
-    reader = PdfReader(io.BytesIO(file_bytes))
-    return "\n".join(
-        [page.extract_text() for page in reader.pages if page.extract_text()]
-    )
-
-
 @st.cache_data(show_spinner=False)
 def build_cached_system_prompt(resume_snippet: str, jd_snippet: str, style: str) -> str:
     base_context = (
@@ -48,7 +33,7 @@ def build_cached_system_prompt(resume_snippet: str, jd_snippet: str, style: str)
 
     if style == "Technical Deep-Dive":
         return f"""
-You are a real-time technical interview copilot.
+You are a real-time technical interview assistant.
 {base_context}
 
 Format output strictly as:
@@ -56,25 +41,19 @@ Format output strictly as:
 **Answer:**
 
 ### Spoken Elaboration (Point-by-Point)
-- **Point 1:** <Elaborated, natural readable explanation covering core definition and foundational concept>
-- **Point 2:** <Elaborated, natural readable explanation covering internal mechanics and how it works>
-- **Point 3:** <Elaborated, natural readable explanation covering architecture, lifecycle, or data flow>
-- **Point 4:** <Elaborated, natural readable explanation covering key components, protocols, or parameters>
-- **Point 5:** <Elaborated, natural readable explanation covering practical implementation details>
-- **Point 6:** <Elaborated, natural readable explanation covering performance characteristics and optimization>
-- **Point 7:** <Elaborated, natural readable explanation covering scalability and concurrency considerations>
-- **Point 8:** <Elaborated, natural readable explanation covering edge cases, failure modes, and error handling>
-- **Point 9:** <Elaborated, natural readable explanation covering trade-offs and comparisons with alternatives>
-- **Point 10:** <Elaborated, natural readable explanation covering production best practices and real-world use cases>
+- **Point 1:** <Clear, well-elaborated explanation covering core concept and mechanics>
+- **Point 2:** <Clear, well-elaborated explanation covering architecture, flow, or execution>
+- **Point 3:** <Clear, well-elaborated explanation covering key implementation details or patterns>
+- **Point 4:** <Clear, well-elaborated explanation covering edge cases, bottlenecks, or failure modes>
+- **Point 5:** <Clear, well-elaborated explanation covering trade-offs, optimization, or scaling>
 
 ### Code, Syntax & Example
 <Clean syntax/code block plus a concrete input -> output or real-world example>
 
 Rules for Technical Deep-Dive:
-- Do NOT include a Short Bullet Points section.
-- Do NOT write in first person ("I", "my", "we"); provide the answer in natural, clear, direct readable form.
-- Start immediately with **Spoken Elaboration (Point-by-Point)** formatted as **10 separate, well-elaborated bullet points** (`- **Point 1:** ...` through `- **Point 10:** ...`), each on its own line with thorough, articulate explanations (2–3 sentences per point).
-- End with **Code, Syntax & Example** containing a well-formatted fenced code block and a concrete example.
+- Output **Spoken Elaboration (Point-by-Point)** FIRST with about **5 well-elaborated bullet points** (`- **Point 1:** ...` to `- **Point 5:** ...`), each on its own line in natural, readable prose.
+- Do NOT output a separate short bullet list or first-person ("I") framing; write naturally and clearly.
+- Follow immediately with **Code, Syntax & Example** containing a well-formatted fenced code block and a concrete example.
 - Bold key terms, functions, and metrics for fast scanning.
 - Keep responses practical and free of introductory filler; build on prior session turns when relevant.
 """.strip()
@@ -105,7 +84,7 @@ def get_generation_config(style: str) -> dict:
     if style == "Technical Deep-Dive":
         return {
             "thinking_level": "minimal",
-            "max_output_tokens": 2500,
+            "max_output_tokens": 1800,
         }
     return {
         "thinking_level": "minimal",
@@ -114,13 +93,13 @@ def get_generation_config(style: str) -> dict:
 
 
 def optimize_wav_for_speech(raw_bytes: bytes) -> tuple[bytes, str]:
-    """Fast-pass if already mono 16-bit PCM; downsample only if sample rate > 24kHz."""
+    """Convert WAV to 16 kHz mono 16-bit PCM to speed up upload; fallback to original."""
     try:
         with wave.open(io.BytesIO(raw_bytes), "rb") as wf:
             channels = wf.getnchannels()
             sample_width = wf.getsampwidth()
             sample_rate = wf.getframerate()
-            if channels == 1 and sample_width == 2 and sample_rate <= 24000:
+            if channels == 1 and sample_width == 2 and sample_rate == 16000:
                 return raw_bytes, "audio/wav"
             frames = wf.readframes(wf.getnframes())
 
@@ -131,8 +110,10 @@ def optimize_wav_for_speech(raw_bytes: bytes) -> tuple[bytes, str]:
             if channels > 1:
                 samples = samples.reshape(-1, channels).mean(axis=1).astype(np.int16)
             if sample_rate != 16000 and len(samples) > 0:
-                step = max(1, round(sample_rate / 16000))
-                samples = samples[::step]
+                target_len = max(1, int(round(len(samples) * 16000 / sample_rate)))
+                old_idx = np.linspace(0, len(samples) - 1, num=len(samples))
+                new_idx = np.linspace(0, len(samples) - 1, num=target_len)
+                samples = np.interp(new_idx, old_idx, samples).astype(np.int16)
 
             out_buf = io.BytesIO()
             with wave.open(out_buf, "wb") as out_wf:
@@ -154,7 +135,10 @@ with st.sidebar:
     uploaded_resume = st.file_uploader("Upload Resume (PDF)", type=["pdf"])
     resume_text = ""
     if uploaded_resume:
-        resume_text = extract_pdf_text(uploaded_resume.getvalue())
+        reader = PdfReader(uploaded_resume)
+        resume_text = "\n".join(
+            [page.extract_text() for page in reader.pages if page.extract_text()]
+        )
         st.success(f"Resume loaded ({len(resume_text)} chars)")
 
     job_description = st.text_area(
@@ -189,17 +173,13 @@ if not api_key:
     st.warning("Please enter your Gemini API Key in the sidebar to activate the assistant.")
     st.stop()
 
-# Pre-warm client and system prompt before recording stops so zero setup happens on click
-client = get_genai_client(api_key)
-resume_cap = 3500 if answer_style == "Technical Deep-Dive" else 2500
-jd_cap = 1800 if answer_style == "Technical Deep-Dive" else 1200
-sys_prompt = build_cached_system_prompt(
-    resume_text[:resume_cap],
-    job_description[:jd_cap],
-    answer_style,
-)
-gen_config = get_generation_config(answer_style)
 
+@st.cache_resource(show_spinner=False)
+def get_genai_client(key: str) -> genai.Client:
+    return genai.Client(api_key=key)
+
+
+client = get_genai_client(api_key)
 q_num = len(st.session_state.history) + 1
 
 col1, col2 = st.columns([1, 1.3], gap="large")
@@ -209,7 +189,7 @@ with col1:
     st.markdown("Start recording, then **stop** right when the question finishes.")
     audio_value = st.audio_input(
         f"Record Question #{q_num}",
-        key="live_audio_recorder",
+        key=f"audio_q_{q_num}",
     )
 
 with col2:
@@ -217,22 +197,6 @@ with col2:
     answer_container = st.empty()
     if st.session_state.history:
         answer_container.markdown(st.session_state.history[0]["full_display"])
-
-# --- PREVIOUS QUESTIONS SECTION PLACEHOLDER ---
-st.divider()
-st.subheader("Previous Questions in This Session")
-history_placeholder = st.empty()
-
-
-def render_history():
-    with history_placeholder.container():
-        if not st.session_state.history:
-            st.caption("No questions asked yet. Record and stop to generate your first question and answer.")
-        else:
-            for item in st.session_state.history:
-                with st.container(border=True):
-                    st.markdown(f"**Q{item['number']}:** {item['question']}")
-                    st.markdown(f"**Answer:**\n\n{item['answer']}")
 
 
 def extract_interaction_id(event) -> str | None:
@@ -244,14 +208,14 @@ def extract_interaction_id(event) -> str | None:
     return None
 
 
-def parse_qa(text: str, current_q_num: int) -> tuple[str, str]:
+def parse_qa(text: str) -> tuple[str, str]:
     q_marker = "**Question:**"
     a_marker = "**Answer:**"
     if q_marker in text and a_marker in text:
         after_q = text.split(q_marker, 1)[1]
         q_part, a_part = after_q.split(a_marker, 1)
         return q_part.strip(), a_part.strip()
-    return f"Audio Question #{current_q_num}", text.strip()
+    return f"Audio Question #{q_num}", text.strip()
 
 
 if audio_value is not None:
@@ -262,14 +226,23 @@ if audio_value is not None:
         st.session_state.last_processed_hash = audio_hash
         with col2:
             try:
+                answer_container.markdown("_Generating answer..._")
                 opt_bytes, mime = optimize_wav_for_speech(raw_bytes)
                 audio_b64 = base64.b64encode(opt_bytes).decode("utf-8")
 
+                resume_cap = 3500 if answer_style == "Technical Deep-Dive" else 2500
+                jd_cap = 1800 if answer_style == "Technical Deep-Dive" else 1200
+
+                sys_prompt = build_cached_system_prompt(
+                    resume_text[:resume_cap],
+                    job_description[:jd_cap],
+                    answer_style,
+                )
+
                 prompt_instruction = (
                     f"Q{q_num}: Transcribe briefly, then output Spoken Elaboration (Point-by-Point) "
-                    "as 10 elaborated separate bullet points (- **Point 1:** through - **Point 10:**) "
-                    "in natural readable form (not first person), followed by Code, Syntax & Example. "
-                    "Do not include Short Bullet Points."
+                    "as 5 well-elaborated bullet points (- **Point 1:** through - **Point 5:**) in natural, "
+                    "readable prose, followed by Code, Syntax & Example."
                     if answer_style == "Technical Deep-Dive"
                     else f"Q{q_num}: Transcribe briefly and answer."
                 )
@@ -290,7 +263,7 @@ if audio_value is not None:
                     "model": "gemini-3.5-flash-lite",
                     "input": prompt_input,
                     "system_instruction": sys_prompt,
-                    "generation_config": gen_config,
+                    "generation_config": get_generation_config(answer_style),
                     "stream": True,
                 }
                 if keep_context and st.session_state.last_interaction_id:
@@ -319,7 +292,7 @@ if audio_value is not None:
                 if captured_id:
                     st.session_state.last_interaction_id = captured_id
 
-                parsed_q, parsed_a = parse_qa(full_response, q_num)
+                parsed_q, parsed_a = parse_qa(full_response)
                 st.session_state.history.insert(
                     0,
                     {
@@ -329,6 +302,7 @@ if audio_value is not None:
                         "full_display": full_response,
                     },
                 )
+                st.rerun()
 
             except Exception as e:
                 err = str(e)
@@ -339,4 +313,14 @@ if audio_value is not None:
                 else:
                     st.error(f"Error generating response: {e}")
 
-render_history()
+# --- PREVIOUS QUESTIONS SECTION ---
+st.divider()
+st.subheader("Previous Questions in This Session")
+
+if not st.session_state.history:
+    st.caption("No questions asked yet. Record and stop to generate your first question and answer.")
+else:
+    for item in st.session_state.history:
+        with st.container(border=True):
+            st.markdown(f"**Q{item['number']}:** {item['question']}")
+            st.markdown(f"**Answer:**\n\n{item['answer']}")
