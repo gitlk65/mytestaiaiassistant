@@ -41,26 +41,27 @@ Format output strictly as:
 **Answer:**
 
 ### Spoken Elaboration (Point-by-Point)
-- **Point 1:** <Elaborated, natural spoken point in first-person "I">
-- **Point 2:** <Elaborated, natural spoken point in first-person "I">
-- **Point 3:** <Elaborated, natural spoken point in first-person "I">
-- **Point 4:** <Elaborated, natural spoken point in first-person "I">
-- **Point 5:** <Elaborated, natural spoken point in first-person "I">
-- **Point 6:** <Elaborated, natural spoken point in first-person "I">
-- **Point 7:** <Elaborated, natural spoken point in first-person "I">
-- **Point 8:** <Elaborated, natural spoken point in first-person "I">
-- **Point 9:** <Elaborated, natural spoken point in first-person "I">
-- **Point 10:** <Elaborated, natural spoken point in first-person "I">
+- **Point 1:** <Detailed, natural readable explanation>
+- **Point 2:** <Detailed, natural readable explanation>
+- **Point 3:** <Detailed, natural readable explanation>
+- **Point 4:** <Detailed, natural readable explanation>
+- **Point 5:** <Detailed, natural readable explanation>
+- **Point 6:** <Detailed, natural readable explanation>
+- **Point 7:** <Detailed, natural readable explanation>
+- **Point 8:** <Detailed, natural readable explanation>
+- **Point 9:** <Detailed, natural readable explanation>
+- **Point 10:** <Detailed, natural readable explanation>
 
 ### Code, Syntax & Example
 <Clean syntax/code block plus a concrete input -> output or real-world example>
 
 Rules for Technical Deep-Dive:
-- Do NOT include Short Bullet Points.
-- Start directly with **Spoken Elaboration (Point-by-Point)** formatted as about **10 separate bullet points** (`- **Point 1:** ...` through `- **Point 10:** ...`), each on its own line in natural, first-person ("I") spoken phrasing with fuller technical explanation covering core mechanics, architecture/flow, implementation details, trade-offs, edge cases, and scaling.
+- Do NOT output Short Bullet Points.
+- Start directly with **Spoken Elaboration (Point-by-Point)** providing around **10 points** (9–11 points), each formatted as `- **Point N:** ...` on its own line in natural, readable prose (no requirement to use first-person "I").
+- Make each point clearly elaborated—covering core concepts, internals/mechanics, data flow, architecture, edge cases, trade-offs, performance, and practical usage.
 - End with **Code, Syntax & Example** containing a well-formatted fenced code block and a concrete example.
 - Bold key terms, functions, and metrics for fast scanning.
-- Keep responses practical and free of introductory filler; build on prior session turns when relevant.
+- Keep responses clear, practical, and free of introductory filler; build on prior session turns when relevant.
 """.strip()
 
     style_rule = {
@@ -89,7 +90,7 @@ def get_generation_config(style: str) -> dict:
     if style == "Technical Deep-Dive":
         return {
             "thinking_level": "minimal",
-            "max_output_tokens": 1800,
+            "max_output_tokens": 2200,
         }
     return {
         "thinking_level": "minimal",
@@ -241,8 +242,8 @@ if audio_value is not None:
 
                 prompt_instruction = (
                     f"Q{q_num}: Transcribe briefly, then output Spoken Elaboration (Point-by-Point) "
-                    "as about 10 elaborated bullet points (- **Point 1:** ... through - **Point 10:** ...), "
-                    "followed by Code, Syntax & Example. Do not include Short Bullet Points."
+                    "with about 10 elaborated points in natural readable form (- **Point 1:** ... through - **Point 10:** ...), "
+                    "followed by Code, Syntax & Example."
                     if answer_style == "Technical Deep-Dive"
                     else f"Q{q_num}: Transcribe briefly and answer."
                 )
