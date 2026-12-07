@@ -1,223 +1,3 @@
-import base64
-import hashlib
-import io
-import wave
-import streamlit as st
-from google import genai
-from pypdf import PdfReader
-
-st.set_page_config(
-    page_title="Interview Copilot Prototype",
-    page_icon="🦜",
-    layout="wide",
-)
-
-st.title("🦜 Real-Time AI Interview Assistant")
-st.caption("Click record, ask the question, and stop recording—the answer streams automatically.")
-
-# --- SESSION STATE ---
-if "history" not in st.session_state:
-    st.session_state.history = []
-if "last_interaction_id" not in st.session_state:
-    st.session_state.last_interaction_id = None
-if "last_processed_hash" not in st.session_state:
-    st.session_state.last_processed_hash = None
-
-
-@st.cache_data(show_spinner=False)
-def build_cached_system_prompt(resume_snippet: str, jd_snippet: str, style: str) -> str:
-    base_context = (
-        f"Candidate Resume:\n{resume_snippet or 'General technical/professional background.'}\n\n"
-        f"Target Role / JD:\n{jd_snippet or 'General engineering/technical role.'}"
-    )
-
-    if style == "Technical Deep-Dive":
-        return f"""
-You are a real-time technical interview copilot.
-{base_context}
-
-Format output strictly as:
-**Question:** <transcribed technical question>
-**Answer:**
-
-### Spoken Elaboration (Point-by-Point)
-- **Point 1:** <Well-elaborated, natural, readable point covering the core concept or mechanism>
-- **Point 2:** <Well-elaborated, natural, readable point covering architecture, execution flow, or internals>
-- **Point 3:** <Well-elaborated, natural, readable point covering practical implementation or key patterns>
-- **Point 4:** <Well-elaborated, natural, readable point covering edge cases, bottlenecks, or failure modes>
-- **Point 5:** <Well-elaborated, natural, readable point covering trade-offs, optimization, or scaling>
-
-### Code, Syntax & Example
-<Clean syntax/code block plus a concrete input -> output or real-world example>
-
-Rules for Technical Deep-Dive:
-- Output **Spoken Elaboration (Point-by-Point)** FIRST with about **5 well-elaborated bullet points** (`- **Point 1:** ...` through `- **Point 5:** ...`), each on its own line in clear, natural, readable phrasing.
-- Do NOT include a Short Bullet Points section, and do NOT force first-person phrasing.
-- End with **Code, Syntax & Example** containing a well-formatted fenced code block and a concrete example.
-- Bold key terms, functions, and metrics for fast scanning.
-- Keep responses clear, practical, and free of introductory filler; build on prior session turns when relevant.
-""".strip()
-
-    style_rule = {
-        "Concise Bullet Points (Fast Read)": "3–5 short scannable bullets (max 14 words each).",
-        "STAR Method (Behavioral)": "Crisp Situation, Task, Action, Result bullets.",
-    }.get(style, "Concise, spoken talking points.")
-
-    return f"""
-Fast real-time interview copilot.
-{base_context}
-
-Format strictly:
-**Question:** <short transcribed question>
-**Answer:**
-<first-person ("I") spoken response>
-
-Rules:
-- {style_rule}
-- Bold key metrics, tools, and action verbs.
-- Build on prior session turns when relevant; avoid repeating prior stories unless asked.
-- No filler text.
-""".strip()
-
-
-def get_generation_config(style: str) -> dict:
-    if style == "Technical Deep-Dive":
-        return {
-            "thinking_level": "minimal",
-            "max_output_tokens": 1500,
-        }
-    return {
-        "thinking_level": "minimal",
-        "max_output_tokens": 450,
-    }
-
-
-def optimize_wav_for_speech(raw_bytes: bytes) -> tuple[bytes, str]:
-    """Convert WAV to 16 kHz mono 16-bit PCM to speed up upload; fallback to original."""
-    try:
-        with wave.open(io.BytesIO(raw_bytes), "rb") as wf:
-            channels = wf.getnchannels()
-            sample_width = wf.getsampwidth()
-            sample_rate = wf.getframerate()
-            frames = wf.readframes(wf.getnframes())
-
-        if channels == 1 and sample_width == 2 and sample_rate == 16000:
-            return raw_bytes, "audio/wav"
-
-        if sample_width == 2 and channels >= 1 and sample_rate > 0:
-            import numpy as np
-
-            samples = np.frombuffer(frames, dtype=np.int16)
-            if channels > 1:
-                samples = samples.reshape(-1, channels).mean(axis=1).astype(np.int16)
-            if sample_rate != 16000 and len(samples) > 0:
-                target_len = max(1, int(round(len(samples) * 16000 / sample_rate)))
-                old_idx = np.linspace(0, len(samples) - 1, num=len(samples))
-                new_idx = np.linspace(0, len(samples) - 1, num=target_len)
-                samples = np.interp(new_idx, old_idx, samples).astype(np.int16)
-
-            out_buf = io.BytesIO()
-            with wave.open(out_buf, "wb") as out_wf:
-                out_wf.setnchannels(1)
-                out_wf.setsampwidth(2)
-                out_wf.setframerate(16000)
-                out_wf.writeframes(samples.tobytes())
-            return out_buf.getvalue(), "audio/wav"
-    except Exception:
-        pass
-    return raw_bytes, "audio/wav"
-
-
-# --- SIDEBAR: Configuration & Context ---
-with st.sidebar:
-    st.header("1. Setup & Context")
-    api_key = st.text_input("Gemini API Key", type="password", help="Get one from Google AI Studio")
-
-    uploaded_resume = st.file_uploader("Upload Resume (PDF)", type=["pdf"])
-    resume_text = ""
-    if uploaded_resume:
-        reader = PdfReader(uploaded_resume)
-        resume_text = "\n".join(
-            [page.extract_text() for page in reader.pages if page.extract_text()]
-        )
-        st.success(f"Resume loaded ({len(resume_text)} chars)")
-
-    job_description = st.text_area(
-        "Paste Job Description",
-        height=160,
-        placeholder="Paste the target role's responsibilities and requirements here...",
-    )
-
-    answer_style = st.selectbox(
-        "Response Format",
-        [
-            "Concise Bullet Points (Fast Read)",
-            "STAR Method (Behavioral)",
-            "Technical Deep-Dive",
-        ],
-    )
-
-    keep_context = st.checkbox(
-        "Remember previous Q&As in session",
-        value=True,
-        help="Keeps Q1–Q3 context for follow-ups and avoids repeating examples.",
-    )
-
-    if st.button("🔄 Reset Interview Session", use_container_width=True):
-        st.session_state.history = []
-        st.session_state.last_interaction_id = None
-        st.session_state.last_processed_hash = None
-        st.rerun()
-
-# --- MAIN AREA: Live Assistant ---
-if not api_key:
-    st.warning("Please enter your Gemini API Key in the sidebar to activate the assistant.")
-    st.stop()
-
-client = genai.Client(api_key=api_key)
-q_num = len(st.session_state.history) + 1
-
-col1, col2 = st.columns([1, 1.3], gap="large")
-
-with col1:
-    st.subheader(f"🎙️ Record Question #{q_num}")
-    st.markdown("Start recording, then **stop** right when the question finishes.")
-    audio_value = st.audio_input(
-        f"Record Question #{q_num}",
-        key=f"audio_q_{q_num}",
-    )
-
-with col2:
-    st.subheader("💡 Live Question & Suggested Answer")
-    answer_container = st.empty()
-    if st.session_state.history:
-        answer_container.markdown(st.session_state.history[0]["full_display"])
-
-
-def extract_interaction_id(event) -> str | None:
-    if getattr(event, "interaction_id", None):
-        return event.interaction_id
-    interaction_obj = getattr(event, "interaction", None)
-    if interaction_obj and getattr(interaction_obj, "id", None):
-        return interaction_obj.id
-    return None
-
-
-def parse_qa(text: str) -> tuple[str, str]:
-    q_marker = "**Question:**"
-    a_marker = "**Answer:**"
-    if q_marker in text and a_marker in text:
-        after_q = text.split(q_marker, 1)[1]
-        q_part, a_part = after_q.split(a_marker, 1)
-        return q_part.strip(), a_part.strip()
-    return f"Audio Question #{q_num}", text.strip()
-
-
-if audio_value is not None:
-    raw_bytes = audio_value.getvalue()
-    audio_hash = hashlib.sha256(raw_bytes).hexdigest()
-
-    if raw_bytes and audio_hash != st.session_state.last_processed_hash:
         st.session_state.last_processed_hash = audio_hash
         with col2:
             try:
@@ -235,9 +15,9 @@ if audio_value is not None:
                 )
 
                 prompt_instruction = (
-                    f"Q{q_num}: Transcribe briefly, then output Spoken Elaboration (Point-by-Point) "
-                    "as about 5 well-elaborated, natural, readable bullet points (- **Point 1:** through - **Point 5:**), "
-                    "followed by Code, Syntax & Example."
+                    f"Q{q_num}: Transcribe briefly, then provide exactly 5 elaborated points under "
+                    "Spoken Elaboration (Point-by-Point), followed by Code, Syntax & Example. "
+                    "Do not include Short Bullet Points. Use natural, readable language without forced first-person phrasing."
                     if answer_style == "Technical Deep-Dive"
                     else f"Q{q_num}: Transcribe briefly and answer."
                 )
@@ -319,3 +99,29 @@ else:
         with st.container(border=True):
             st.markdown(f"**Q{item['number']}:** {item['question']}")
             st.markdown(f"**Answer:**\n\n{item['answer']}")
+
+
+requirements.txt:
+streamlit>=1.40.0
+google-genai>=3.2.0
+pypdf>=5.0.0
+
+
+
+in the Response Format
+Technical Deep-Dive
+
+presently its:
+Short Bullet Points
+Spoken Elaboration (Point-by-Point)
+Code, Syntax & Example
+
+
+I just only want like this:
+Spoken Elaboration (Point-by-Point) (it need to be little more elaborated and need be provide about 5 points)
+Code, Syntax & Example
+No need of Short Bullet Points
+IT DOES NOT NEED BE BE IN FIRST PERSON, JUST ONLY PROVIDE THE ANSWER IN NATURAL READABLE FORM
+
+PROVIDE THE UPDATED CODE WITH THAT CHANGE
+ALL OTHERS REMAININ THE SAME
