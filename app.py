@@ -2,7 +2,6 @@ import base64
 import hashlib
 import io
 import wave
-import numpy as np
 import streamlit as st
 from google import genai
 from pypdf import PdfReader
@@ -42,19 +41,18 @@ Format output strictly as:
 **Answer:**
 
 ### Spoken Elaboration (Point-by-Point)
-- **Point 1:** <Thorough, natural, easy-to-read explanation covering core concept and mechanics>
-- **Point 2:** <Thorough, natural, easy-to-read explanation covering architecture, execution flow, or internals>
-- **Point 3:** <Thorough, natural, easy-to-read explanation covering practical implementation details>
-- **Point 4:** <Thorough, natural, easy-to-read explanation covering trade-offs, bottlenecks, or edge cases>
-- **Point 5:** <Thorough, natural, easy-to-read explanation covering scaling, reliability, or best practices>
+- **Point 1:** <Well-elaborated, natural readable explanation covering core concept and mechanics>
+- **Point 2:** <Well-elaborated, natural readable explanation covering architecture, workflow, or internals>
+- **Point 3:** <Well-elaborated, natural readable explanation covering implementation details or key patterns>
+- **Point 4:** <Well-elaborated, natural readable explanation covering trade-offs, bottlenecks, or edge cases>
+- **Point 5:** <Well-elaborated, natural readable explanation covering scaling, production best practices, or real-world impact>
 
 ### Code, Syntax & Example
 <Clean syntax/code block plus a concrete input -> output or real-world example>
 
 Rules for Technical Deep-Dive:
-- Do NOT include a Short Bullet Points section.
-- Start directly with **Spoken Elaboration (Point-by-Point)** providing **5 well-elaborated bullet points** (`- **Point 1:** ...` through `- **Point 5:** ...`), each clearly explained in natural, readable prose.
-- It does NOT need to use first-person ("I"); write in natural, clear, readable form.
+- Do NOT output Short Bullet Points.
+- Start directly with **Spoken Elaboration (Point-by-Point)** formatted as **5 separate bullet points** (`- **Point 1:** ...` through `- **Point 5:** ...`), each on its own line in a slightly more elaborated, natural readable form (first-person phrasing is not required).
 - End with **Code, Syntax & Example** containing a well-formatted fenced code block and a concrete example.
 - Bold key terms, functions, and metrics for fast scanning.
 - Keep responses clear, practical, and free of introductory filler; build on prior session turns when relevant.
@@ -86,11 +84,11 @@ def get_generation_config(style: str) -> dict:
     if style == "Technical Deep-Dive":
         return {
             "thinking_level": "minimal",
-            "max_output_tokens": 2800,
+            "max_output_tokens": 1500,
         }
     return {
         "thinking_level": "minimal",
-        "max_output_tokens": 800,
+        "max_output_tokens": 450,
     }
 
 
@@ -107,6 +105,8 @@ def optimize_wav_for_speech(raw_bytes: bytes) -> tuple[bytes, str]:
             return raw_bytes, "audio/wav"
 
         if sample_width == 2 and channels >= 1 and sample_rate > 0:
+            import numpy as np
+
             samples = np.frombuffer(frames, dtype=np.int16)
             if channels > 1:
                 samples = samples.reshape(-1, channels).mean(axis=1).astype(np.int16)
@@ -213,28 +213,15 @@ def parse_qa(text: str) -> tuple[str, str]:
     return f"Audio Question #{q_num}", text.strip()
 
 
-def looks_incomplete(text: str, style: str) -> bool:
-    stripped = text.strip()
-    if not stripped:
-        return True
-    if style == "Technical Deep-Dive":
-        has_code_section = "Code, Syntax & Example" in stripped
-        open_fence_count = stripped.count("```") % 2
-        return (not has_code_section) or (open_fence_count != 0)
-    return False
-
-
 if audio_value is not None:
     raw_bytes = audio_value.getvalue()
-    audio_hash = hashlib.sha256(raw_bytes).hexdigest() if raw_bytes else None
+    audio_hash = hashlib.sha256(raw_bytes).hexdigest()
 
-    if audio_hash and audio_hash != st.session_state.last_processed_hash:
+    if raw_bytes and audio_hash != st.session_state.last_processed_hash:
         st.session_state.last_processed_hash = audio_hash
         with col2:
-            full_response = ""
-            captured_id = None
             try:
-                answer_container.markdown("_Streaming answer..._")
+                answer_container.markdown("_Sending audio..._")
                 opt_bytes, mime = optimize_wav_for_speech(raw_bytes)
                 audio_b64 = base64.b64encode(opt_bytes).decode("utf-8")
 
@@ -249,7 +236,7 @@ if audio_value is not None:
 
                 prompt_instruction = (
                     f"Q{q_num}: Transcribe briefly, then output Spoken Elaboration (Point-by-Point) "
-                    "with 5 well-elaborated points in natural readable form (no Short Bullet Points, no first-person requirement), "
+                    "as 5 elaborated points in natural readable form (- **Point 1:** ... through - **Point 5:** ...), "
                     "followed by Code, Syntax & Example."
                     if answer_style == "Technical Deep-Dive"
                     else f"Q{q_num}: Transcribe briefly and answer."
@@ -281,6 +268,8 @@ if audio_value is not None:
 
                 stream = client.interactions.create(**create_kwargs)
 
+                full_response = ""
+                captured_id = None
                 for event in stream:
                     ev_id = extract_interaction_id(event)
                     if ev_id:
@@ -293,53 +282,31 @@ if audio_value is not None:
                         full_response += event.delta.text
                         answer_container.markdown(full_response + "▌")
 
-                if full_response.strip():
-                    if full_response.count("```") % 2 != 0:
-                        full_response += "\n```"
-                    answer_container.markdown(full_response)
+                answer_container.markdown(full_response)
 
-                    if captured_id:
-                        st.session_state.last_interaction_id = captured_id
+                if captured_id:
+                    st.session_state.last_interaction_id = captured_id
 
-                    parsed_q, parsed_a = parse_qa(full_response)
-                    st.session_state.history.insert(
-                        0,
-                        {
-                            "number": q_num,
-                            "question": parsed_q,
-                            "answer": parsed_a,
-                            "full_display": full_response,
-                        },
-                    )
-                    if looks_incomplete(full_response, answer_style):
-                        st.session_state.last_processed_hash = None
-                    st.rerun()
-                else:
-                    st.session_state.last_processed_hash = None
-                    st.warning("⚠️ No text returned from stream. Please stop and record again.")
+                parsed_q, parsed_a = parse_qa(full_response)
+                st.session_state.history.insert(
+                    0,
+                    {
+                        "number": q_num,
+                        "question": parsed_q,
+                        "answer": parsed_a,
+                        "full_display": full_response,
+                    },
+                )
+                st.rerun()
 
             except Exception as e:
-                st.session_state.last_processed_hash = None
-                if full_response.strip():
-                    if full_response.count("```") % 2 != 0:
-                        full_response += "\n```"
-                    parsed_q, parsed_a = parse_qa(full_response)
-                    st.session_state.history.insert(
-                        0,
-                        {
-                            "number": q_num,
-                            "question": parsed_q,
-                            "answer": parsed_a,
-                            "full_display": full_response,
-                        },
-                    )
                 err = str(e)
                 if "429" in err or "RESOURCE_EXHAUSTED" in err:
                     st.warning("⏳ Rate limit reached. Wait 20–30 seconds and record again.")
                 elif "API_KEY_INVALID" in err or "403" in err or "expired" in err.lower():
                     st.error("🔑 API key invalid or expired. Paste a new key in the sidebar.")
                 else:
-                    st.error(f"Stream interrupted ({e}). Partial text was kept if available.")
+                    st.error(f"Error generating response: {e}")
 
 # --- PREVIOUS QUESTIONS SECTION ---
 st.divider()
