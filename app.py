@@ -1,94 +1,101 @@
-import base64
-import hashlib
-import io
-import wave
-import streamlit as st
-from google import genai
-from pypdf import PdfReader
+        st.session_state.last_processed_hash = audio_hash
+        with col2:
+            try:
+                answer_container.markdown("_Sending audio..._")
+                opt_bytes, mime = optimize_wav_for_speech(raw_bytes)
+                audio_b64 = base64.b64encode(opt_bytes).decode("utf-8")
 
-st.set_page_config(
-    page_title="Interview Copilot Prototype",
-    page_icon="🦜",
-    layout="wide",
-)
+                resume_cap = 3500 if answer_style == "Technical Deep-Dive" else 2500
+                jd_cap = 1800 if answer_style == "Technical Deep-Dive" else 1200
 
-st.title("🦜 Real-Time AI Interview Assistant")
-st.caption("Click record, ask the question, and stop recording—the answer streams automatically.")
+                sys_prompt = build_cached_system_prompt(
+                    resume_text[:resume_cap],
+                    job_description[:jd_cap],
+                    answer_style,
+                )
 
-# --- SESSION STATE ---
-if "history" not in st.session_state:
-    st.session_state.history = []
-if "last_interaction_id" not in st.session_state:
-    st.session_state.last_interaction_id = None
-if "last_processed_hash" not in st.session_state:
-    st.session_state.last_processed_hash = None
+                prompt_instruction = (
+                    f"Q{q_num}: Transcribe briefly, then provide Spoken Elaboration (Point-by-Point) "
+                    "as exactly 5 slightly elaborated points in natural, readable language (not forced into first person), "
+                    "followed by Code, Syntax & Example. Do not include Short Bullet Points."
+                    if answer_style == "Technical Deep-Dive"
+                    else f"Q{q_num}: Transcribe briefly and answer."
+                )
 
+                prompt_input = [
+                    {
+                        "type": "text",
+                        "text": prompt_instruction,
+                    },
+                    {
+                        "type": "audio",
+                        "data": audio_b64,
+                        "mime_type": mime,
+                    },
+                ]
 
-@st.cache_data(show_spinner=False)
-def build_cached_system_prompt(resume_snippet: str, jd_snippet: str, style: str) -> str:
-    base_context = (
-        f"Candidate Resume:\n{resume_snippet or 'General technical/professional background.'}\n\n"
-        f"Target Role / JD:\n{jd_snippet or 'General engineering/technical role.'}"
-    )
+                create_kwargs = {
+                    "model": "gemini-3.5-flash-lite",
+                    "input": prompt_input,
+                    "system_instruction": sys_prompt,
+                    "generation_config": get_generation_config(answer_style),
+                    "stream": True,
+                }
+                if keep_context and st.session_state.last_interaction_id:
+                    create_kwargs["previous_interaction_id"] = (
+                        st.session_state.last_interaction_id
+                    )
 
-    if style == "Technical Deep-Dive":
-        return f"""
-You are a real-time technical interview copilot.
-{base_context}
+                stream = client.interactions.create(**create_kwargs)
 
-Format output strictly as:
-**Question:** <transcribed technical question>
-**Answer:**
+                full_response = ""
+                captured_id = None
+                for event in stream:
+                    ev_id = extract_interaction_id(event)
+                    if ev_id:
+                        captured_id = ev_id
+                    if (
+                        getattr(event, "event_type", None) == "step.delta"
+                        and getattr(event.delta, "type", None) == "text"
+                        and event.delta.text
+                    ):
+                        full_response += event.delta.text
+                        answer_container.markdown(full_response + "▌")
 
-### Spoken Elaboration (Point-by-Point)
-- **Point 1:** <Detailed, clear explanation of the core concept or mechanics>
-- **Point 2:** <Detailed, clear explanation of the architecture, process, or implementation>
-- **Point 3:** <Detailed explanation of relevant methods, components, or technical considerations>
-- **Point 4:** <Detailed explanation of trade-offs, limitations, edge cases, or performance>
-- **Point 5:** <Detailed explanation of practical applications or a concrete real-world consideration>
+                answer_container.markdown(full_response)
 
-### Code, Syntax & Example
-<Clean syntax/code block plus a concrete input -> output or real-world example>
+                if captured_id:
+                    st.session_state.last_interaction_id = captured_id
 
-Rules for Technical Deep-Dive:
-- Do not include **Short Bullet Points**.
-- Provide **Spoken Elaboration (Point-by-Point)** as exactly **5 separate points**, each on its own line.
-- Make each point slightly elaborated, informative, and easy to explain aloud; use natural, readable language.
-- Do not force first-person phrasing. Present the answer directly and naturally.
-- End with **Code, Syntax & Example** containing a well-formatted fenced code block and a concrete example when relevant.
-- Bold key terms, functions, and metrics for fast scanning.
-- Keep responses practical and free of introductory filler; build on prior session turns when relevant.
-""".strip()
+                parsed_q, parsed_a = parse_qa(full_response)
+                st.session_state.history.insert(
+                    0,
+                    {
+                        "number": q_num,
+                        "question": parsed_q,
+                        "answer": parsed_a,
+                        "full_display": full_response,
+                    },
+                )
+                st.rerun()
 
-    style_rule = {
-        "Concise Bullet Points (Fast Read)": "3–5 short scannable bullets (max 14 words each).",
-        "STAR Method (Behavioral)": "Crisp Situation, Task, Action, Result bullets.",
-    }.get(style, "Concise, spoken talking points.")
+            except Exception as e:
+                err = str(e)
+                if "429" in err or "RESOURCE_EXHAUSTED" in err:
+                    st.warning("⏳ Rate limit reached. Wait 20–30 seconds and record again.")
+                elif "API_KEY_INVALID" in err or "403" in err or "expired" in err.lower():
+                    st.error("🔑 API key invalid or expired. Paste a new key in the sidebar.")
+                else:
+                    st.error(f"Error generating response: {e}")
 
-    return f"""
-Fast real-time interview copilot.
-{base_context}
+# --- PREVIOUS QUESTIONS SECTION ---
+st.divider()
+st.subheader("Previous Questions in This Session")
 
-Format strictly:
-**Question:** <short transcribed question>
-**Answer:**
-<first-person ("I") spoken response>
-
-Rules:
-- {style_rule}
-- Bold key metrics, tools, and action verbs.
-- Build on prior session turns when relevant; avoid repeating prior stories unless asked.
-- No filler text.
-""".strip()
-
-
-def get_generation_config(style: str) -> dict:
-    if style == "Technical Deep-Dive":
-        return {
-            "thinking_level": "minimal",
-            "max_output_tokens": 1500,
-        }
-    return {
-        "thinking_level": "minimal",
-        "max_output_tokens": 450,
-    }
+if not st.session_state.history:
+    st.caption("No questions asked yet. Record and stop to generate your first question and answer.")
+else:
+    for item in st.session_state.history:
+        with st.container(border=True):
+            st.markdown(f"**Q{item['number']}:** {item['question']}")
+            st.markdown(f"**Answer:**\n\n{item['answer']}")
