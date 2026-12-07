@@ -22,6 +22,18 @@ if "last_interaction_id" not in st.session_state:
     st.session_state.last_interaction_id = None
 if "last_processed_hash" not in st.session_state:
     st.session_state.last_processed_hash = None
+if "genai_client" not in st.session_state:
+    st.session_state.genai_client = None
+if "genai_api_key" not in st.session_state:
+    st.session_state.genai_api_key = None
+
+
+@st.cache_data(show_spinner=False)
+def extract_pdf_text(file_bytes: bytes) -> str:
+    reader = PdfReader(io.BytesIO(file_bytes))
+    return "\n".join(
+        [page.extract_text() for page in reader.pages if page.extract_text()]
+    )
 
 
 @st.cache_data(show_spinner=False)
@@ -85,16 +97,20 @@ def get_generation_config(style: str) -> dict:
     if style == "Technical Deep-Dive":
         return {
             "thinking_level": "minimal",
-            "max_output_tokens": 1600,
+            "max_output_tokens": 1300,
         }
     return {
         "thinking_level": "minimal",
-        "max_output_tokens": 450,
+        "max_output_tokens": 420,
     }
 
 
 def optimize_wav_for_speech(raw_bytes: bytes) -> tuple[bytes, str]:
-    """Convert WAV to 16 kHz mono 16-bit PCM to speed up upload; fallback to original."""
+    """Fast path for WAV audio; downsample to 16 kHz mono 16-bit PCM only when larger/needed."""
+    # If already small (e.g., < 250 KB), upload directly to save CPU resampling time.
+    if len(raw_bytes) < 250_000:
+        return raw_bytes, "audio/wav"
+
     try:
         with wave.open(io.BytesIO(raw_bytes), "rb") as wf:
             channels = wf.getnchannels()
@@ -112,10 +128,10 @@ def optimize_wav_for_speech(raw_bytes: bytes) -> tuple[bytes, str]:
             if channels > 1:
                 samples = samples.reshape(-1, channels).mean(axis=1).astype(np.int16)
             if sample_rate != 16000 and len(samples) > 0:
-                target_len = max(1, int(round(len(samples) * 16000 / sample_rate)))
-                old_idx = np.linspace(0, len(samples) - 1, num=len(samples))
-                new_idx = np.linspace(0, len(samples) - 1, num=target_len)
-                samples = np.interp(new_idx, old_idx, samples).astype(np.int16)
+                step = sample_rate / 16000.0
+                idx = np.arange(0, len(samples), step)
+                idx = idx[idx < len(samples)].astype(np.int32)
+                samples = samples[idx]
 
             out_buf = io.BytesIO()
             with wave.open(out_buf, "wb") as out_wf:
@@ -137,10 +153,7 @@ with st.sidebar:
     uploaded_resume = st.file_uploader("Upload Resume (PDF)", type=["pdf"])
     resume_text = ""
     if uploaded_resume:
-        reader = PdfReader(uploaded_resume)
-        resume_text = "\n".join(
-            [page.extract_text() for page in reader.pages if page.extract_text()]
-        )
+        resume_text = extract_pdf_text(uploaded_resume.getvalue())
         st.success(f"Resume loaded ({len(resume_text)} chars)")
 
     job_description = st.text_area(
@@ -175,7 +188,11 @@ if not api_key:
     st.warning("Please enter your Gemini API Key in the sidebar to activate the assistant.")
     st.stop()
 
-client = genai.Client(api_key=api_key)
+if st.session_state.genai_client is None or st.session_state.genai_api_key != api_key:
+    st.session_state.genai_client = genai.Client(api_key=api_key)
+    st.session_state.genai_api_key = api_key
+
+client = st.session_state.genai_client
 q_num = len(st.session_state.history) + 1
 
 col1, col2 = st.columns([1, 1.3], gap="large")
@@ -222,12 +239,11 @@ if audio_value is not None:
         st.session_state.last_processed_hash = audio_hash
         with col2:
             try:
-                answer_container.markdown("_Sending audio..._")
                 opt_bytes, mime = optimize_wav_for_speech(raw_bytes)
                 audio_b64 = base64.b64encode(opt_bytes).decode("utf-8")
 
-                resume_cap = 3500 if answer_style == "Technical Deep-Dive" else 2500
-                jd_cap = 1800 if answer_style == "Technical Deep-Dive" else 1200
+                resume_cap = 2500 if answer_style == "Technical Deep-Dive" else 1800
+                jd_cap = 1200 if answer_style == "Technical Deep-Dive" else 900
 
                 sys_prompt = build_cached_system_prompt(
                     resume_text[:resume_cap],
