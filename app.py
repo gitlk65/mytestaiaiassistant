@@ -86,11 +86,11 @@ def get_generation_config(style: str) -> dict:
     if style == "Technical Deep-Dive":
         return {
             "thinking_level": "minimal",
-            "max_output_tokens": 1500,
+            "max_output_tokens": 2800,
         }
     return {
         "thinking_level": "minimal",
-        "max_output_tokens": 450,
+        "max_output_tokens": 800,
     }
 
 
@@ -213,6 +213,17 @@ def parse_qa(text: str) -> tuple[str, str]:
     return f"Audio Question #{q_num}", text.strip()
 
 
+def looks_incomplete(text: str, style: str) -> bool:
+    stripped = text.strip()
+    if not stripped:
+        return True
+    if style == "Technical Deep-Dive":
+        has_code_section = "Code, Syntax & Example" in stripped
+        open_fence_count = stripped.count("```") % 2
+        return (not has_code_section) or (open_fence_count != 0)
+    return False
+
+
 if audio_value is not None:
     raw_bytes = audio_value.getvalue()
     audio_hash = hashlib.sha256(raw_bytes).hexdigest() if raw_bytes else None
@@ -220,6 +231,8 @@ if audio_value is not None:
     if audio_hash and audio_hash != st.session_state.last_processed_hash:
         st.session_state.last_processed_hash = audio_hash
         with col2:
+            full_response = ""
+            captured_id = None
             try:
                 answer_container.markdown("_Streaming answer..._")
                 opt_bytes, mime = optimize_wav_for_speech(raw_bytes)
@@ -268,8 +281,6 @@ if audio_value is not None:
 
                 stream = client.interactions.create(**create_kwargs)
 
-                full_response = ""
-                captured_id = None
                 for event in stream:
                     ev_id = extract_interaction_id(event)
                     if ev_id:
@@ -282,31 +293,53 @@ if audio_value is not None:
                         full_response += event.delta.text
                         answer_container.markdown(full_response + "▌")
 
-                answer_container.markdown(full_response)
+                if full_response.strip():
+                    if full_response.count("```") % 2 != 0:
+                        full_response += "\n```"
+                    answer_container.markdown(full_response)
 
-                if captured_id:
-                    st.session_state.last_interaction_id = captured_id
+                    if captured_id:
+                        st.session_state.last_interaction_id = captured_id
 
-                parsed_q, parsed_a = parse_qa(full_response)
-                st.session_state.history.insert(
-                    0,
-                    {
-                        "number": q_num,
-                        "question": parsed_q,
-                        "answer": parsed_a,
-                        "full_display": full_response,
-                    },
-                )
-                st.rerun()
+                    parsed_q, parsed_a = parse_qa(full_response)
+                    st.session_state.history.insert(
+                        0,
+                        {
+                            "number": q_num,
+                            "question": parsed_q,
+                            "answer": parsed_a,
+                            "full_display": full_response,
+                        },
+                    )
+                    if looks_incomplete(full_response, answer_style):
+                        st.session_state.last_processed_hash = None
+                    st.rerun()
+                else:
+                    st.session_state.last_processed_hash = None
+                    st.warning("⚠️ No text returned from stream. Please stop and record again.")
 
             except Exception as e:
+                st.session_state.last_processed_hash = None
+                if full_response.strip():
+                    if full_response.count("```") % 2 != 0:
+                        full_response += "\n```"
+                    parsed_q, parsed_a = parse_qa(full_response)
+                    st.session_state.history.insert(
+                        0,
+                        {
+                            "number": q_num,
+                            "question": parsed_q,
+                            "answer": parsed_a,
+                            "full_display": full_response,
+                        },
+                    )
                 err = str(e)
                 if "429" in err or "RESOURCE_EXHAUSTED" in err:
                     st.warning("⏳ Rate limit reached. Wait 20–30 seconds and record again.")
                 elif "API_KEY_INVALID" in err or "403" in err or "expired" in err.lower():
                     st.error("🔑 API key invalid or expired. Paste a new key in the sidebar.")
                 else:
-                    st.error(f"Error generating response: {e}")
+                    st.error(f"Stream interrupted ({e}). Partial text was kept if available.")
 
 # --- PREVIOUS QUESTIONS SECTION ---
 st.divider()
