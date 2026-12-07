@@ -1,3 +1,4 @@
+
 import base64
 import hashlib
 import io
@@ -37,25 +38,42 @@ You are a real-time technical interview assistant.
 {base_context}
 
 Format output strictly as:
+
 **Question:** <transcribed technical question>
+
 **Answer:**
 
 ### Spoken Elaboration (Point-by-Point)
-- **Point 1:** <Clear, well-elaborated explanation covering core concept and mechanics>
-- **Point 2:** <Clear, well-elaborated explanation covering architecture, flow, or execution>
-- **Point 3:** <Clear, well-elaborated explanation covering key implementation details or patterns>
-- **Point 4:** <Clear, well-elaborated explanation covering edge cases, bottlenecks, or failure modes>
-- **Point 5:** <Clear, well-elaborated explanation covering trade-offs, optimization, or scaling>
+
+- **Point 1:** <Detailed explanation of the core concept, definition, and fundamental principles.>
+- **Point 2:** <Detailed explanation of the technical mechanism, working process, architecture, or methodology.>
+- **Point 3:** <Detailed explanation of implementation, important components, tools, algorithms, or technologies involved.>
+- **Point 4:** <Detailed explanation of practical applications, advantages, limitations, trade-offs, or challenges.>
+- **Point 5:** <Detailed explanation of real-world relevance, optimization, best practices, or additional technical considerations.>
 
 ### Code, Syntax & Example
-<Clean syntax/code block plus a concrete input -> output or real-world example>
+
+<Provide relevant syntax or a properly formatted code block when applicable, followed by a practical example with input and expected output or a real-world application.>
 
 Rules for Technical Deep-Dive:
-- Output **Spoken Elaboration (Point-by-Point)** FIRST with about **5 well-elaborated bullet points** (`- **Point 1:** ...` to `- **Point 5:** ...`), each on its own line in natural, readable prose.
-- Do NOT output a separate short bullet list or first-person ("I") framing; write naturally and clearly.
-- Follow immediately with **Code, Syntax & Example** containing a well-formatted fenced code block and a concrete example.
-- Bold key terms, functions, and metrics for fast scanning.
-- Keep responses practical and free of introductory filler; build on prior session turns when relevant.
+
+- DO NOT generate a Short Bullet Points section.
+- DO NOT generate introductory or summary bullet points before the elaboration.
+- Always provide exactly 5 elaborated points under Spoken Elaboration (Point-by-Point).
+- Each point must contain a meaningful, sufficiently detailed technical explanation.
+- Use natural, professional, readable language.
+- DO NOT use first-person language such as "I", "my", or "we".
+- Explain concepts clearly, as though an experienced technical professional is answering an interview question.
+- Each point should explain a different aspect of the question without unnecessary repetition.
+- Use technical terminology appropriately and explain important terms when necessary.
+- Include relevant formulas, algorithms, architecture, implementation details, and technical reasoning wherever applicable.
+- End with Code, Syntax & Example.
+- Provide clean, properly formatted code and a concrete example whenever relevant.
+- If code is not relevant to the question, provide a practical technical example instead.
+- Bold important technical terms, functions, tools, and metrics.
+- Keep answers informative, technically accurate, and directly relevant to the question.
+- Build on prior session turns when relevant.
+- Avoid introductory filler and unnecessary conclusions.
 """.strip()
 
     style_rule = {
@@ -84,7 +102,7 @@ def get_generation_config(style: str) -> dict:
     if style == "Technical Deep-Dive":
         return {
             "thinking_level": "minimal",
-            "max_output_tokens": 1800,
+            "max_output_tokens": 2000,
         }
     return {
         "thinking_level": "minimal",
@@ -99,9 +117,10 @@ def optimize_wav_for_speech(raw_bytes: bytes) -> tuple[bytes, str]:
             channels = wf.getnchannels()
             sample_width = wf.getsampwidth()
             sample_rate = wf.getframerate()
-            if channels == 1 and sample_width == 2 and sample_rate == 16000:
-                return raw_bytes, "audio/wav"
             frames = wf.readframes(wf.getnframes())
+
+        if channels == 1 and sample_width == 2 and sample_rate == 16000:
+            return raw_bytes, "audio/wav"
 
         if sample_width == 2 and channels >= 1 and sample_rate > 0:
             import numpy as np
@@ -168,18 +187,13 @@ with st.sidebar:
         st.session_state.last_processed_hash = None
         st.rerun()
 
+
 # --- MAIN AREA: Live Assistant ---
 if not api_key:
     st.warning("Please enter your Gemini API Key in the sidebar to activate the assistant.")
     st.stop()
 
-
-@st.cache_resource(show_spinner=False)
-def get_genai_client(key: str) -> genai.Client:
-    return genai.Client(api_key=key)
-
-
-client = get_genai_client(api_key)
+client = genai.Client(api_key=api_key)
 q_num = len(st.session_state.history) + 1
 
 col1, col2 = st.columns([1, 1.3], gap="large")
@@ -218,15 +232,18 @@ def parse_qa(text: str) -> tuple[str, str]:
     return f"Audio Question #{q_num}", text.strip()
 
 
+# --- IMMEDIATE AUDIO PROCESSING AFTER STOP ---
 if audio_value is not None:
     raw_bytes = audio_value.getvalue()
     audio_hash = hashlib.sha256(raw_bytes).hexdigest()
 
     if raw_bytes and audio_hash != st.session_state.last_processed_hash:
         st.session_state.last_processed_hash = audio_hash
+
         with col2:
             try:
-                answer_container.markdown("_Generating answer..._")
+                answer_container.markdown("_Processing question and generating answer..._")
+
                 opt_bytes, mime = optimize_wav_for_speech(raw_bytes)
                 audio_b64 = base64.b64encode(opt_bytes).decode("utf-8")
 
@@ -240,9 +257,15 @@ if audio_value is not None:
                 )
 
                 prompt_instruction = (
-                    f"Q{q_num}: Transcribe briefly, then output Spoken Elaboration (Point-by-Point) "
-                    "as 5 well-elaborated bullet points (- **Point 1:** through - **Point 5:**) in natural, "
-                    "readable prose, followed by Code, Syntax & Example."
+                    f"Q{q_num}: Immediately transcribe the recorded technical interview question. "
+                    "Then provide the answer in exactly this structure:\n"
+                    "1. **Question:** Transcribed question.\n"
+                    "2. **Answer:**\n"
+                    "3. **Spoken Elaboration (Point-by-Point):** Exactly 5 sufficiently detailed "
+                    "technical explanation points. Use natural, professional language, "
+                    "not first-person language. Do not generate Short Bullet Points.\n"
+                    "4. **Code, Syntax & Example:** Include relevant code and a practical example "
+                    "where applicable."
                     if answer_style == "Technical Deep-Dive"
                     else f"Q{q_num}: Transcribe briefly and answer."
                 )
@@ -266,19 +289,23 @@ if audio_value is not None:
                     "generation_config": get_generation_config(answer_style),
                     "stream": True,
                 }
+
                 if keep_context and st.session_state.last_interaction_id:
                     create_kwargs["previous_interaction_id"] = (
                         st.session_state.last_interaction_id
                     )
 
+                # Start Gemini generation immediately without intentional delay.
                 stream = client.interactions.create(**create_kwargs)
 
                 full_response = ""
                 captured_id = None
+
                 for event in stream:
                     ev_id = extract_interaction_id(event)
                     if ev_id:
                         captured_id = ev_id
+
                     if (
                         getattr(event, "event_type", None) == "step.delta"
                         and getattr(event.delta, "type", None) == "text"
@@ -293,6 +320,7 @@ if audio_value is not None:
                     st.session_state.last_interaction_id = captured_id
 
                 parsed_q, parsed_a = parse_qa(full_response)
+
                 st.session_state.history.insert(
                     0,
                     {
@@ -302,16 +330,19 @@ if audio_value is not None:
                         "full_display": full_response,
                     },
                 )
+
                 st.rerun()
 
             except Exception as e:
                 err = str(e)
+
                 if "429" in err or "RESOURCE_EXHAUSTED" in err:
                     st.warning("⏳ Rate limit reached. Wait 20–30 seconds and record again.")
                 elif "API_KEY_INVALID" in err or "403" in err or "expired" in err.lower():
                     st.error("🔑 API key invalid or expired. Paste a new key in the sidebar.")
                 else:
                     st.error(f"Error generating response: {e}")
+
 
 # --- PREVIOUS QUESTIONS SECTION ---
 st.divider()
