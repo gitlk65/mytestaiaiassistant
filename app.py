@@ -1,5 +1,3 @@
-app.py:
-
 import base64
 import hashlib
 import io
@@ -43,21 +41,20 @@ Format output strictly as:
 **Answer:**
 
 ### Spoken Elaboration (Point-by-Point)
-- **Point 1:** <Detailed, clear explanation of the core concept or principle>
-- **Point 2:** <Detailed explanation of the mechanism, process, or working flow>
-- **Point 3:** <Detailed explanation of the architecture, components, or implementation>
-- **Point 4:** <Detailed explanation of practical applications, examples, or use cases>
-- **Point 5:** <Detailed explanation of advantages, limitations, trade-offs, or edge cases>
+- **Point 1:** <Clear, well-elaborated explanation in natural readable form>
+- **Point 2:** <Clear, well-elaborated explanation in natural readable form>
+- **Point 3:** <Clear, well-elaborated explanation in natural readable form>
+- **Point 4:** <Clear, well-elaborated explanation in natural readable form>
+- **Point 5:** <Clear, well-elaborated explanation in natural readable form>
 
 ### Code, Syntax & Example
-<Clean syntax/code block plus a concrete input -> output or real-world example, where relevant>
+<Clean syntax/code block plus a concrete input -> output or real-world example>
 
 Rules for Technical Deep-Dive:
-- Do NOT include a **Short Bullet Points** section.
-- Provide exactly **5 elaborated points** under **Spoken Elaboration (Point-by-Point)**.
-- Explain each point clearly with enough detail to make the answer useful when spoken in an interview.
-- Use natural, readable, professional language. Do not force first-person ("I") phrasing.
-- End with **Code, Syntax & Example**, including a well-formatted fenced code block and a practical example when relevant.
+- Do NOT include a Short Bullet Points section.
+- Output **Spoken Elaboration (Point-by-Point)** with **5 points** (`- **Point 1:**` through `- **Point 5:**`), each on its own line with a thorough, natural, easy-to-read explanation.
+- Do NOT force first-person ("I") phrasing; write in natural, clear, readable form suitable for quick reading and speaking.
+- End with **Code, Syntax & Example** containing a well-formatted fenced code block and a concrete example.
 - Bold key terms, functions, and metrics for fast scanning.
 - Keep responses practical and free of introductory filler; build on prior session turns when relevant.
 """.strip()
@@ -88,7 +85,7 @@ def get_generation_config(style: str) -> dict:
     if style == "Technical Deep-Dive":
         return {
             "thinking_level": "minimal",
-            "max_output_tokens": 1500,
+            "max_output_tokens": 1600,
         }
     return {
         "thinking_level": "minimal",
@@ -239,9 +236,9 @@ if audio_value is not None:
                 )
 
                 prompt_instruction = (
-                    f"Q{q_num}: Transcribe briefly, then provide exactly 5 elaborated points under "
-                    "Spoken Elaboration (Point-by-Point), followed by Code, Syntax & Example. "
-                    "Do not include Short Bullet Points. Use natural, readable language without forced first-person phrasing."
+                    f"Q{q_num}: Transcribe briefly, then output Spoken Elaboration (Point-by-Point) "
+                    "as 5 detailed, natural readable bullet points (- **Point 1:** through - **Point 5:**) "
+                    "without forcing first-person phrasing, followed by Code, Syntax & Example."
                     if answer_style == "Technical Deep-Dive"
                     else f"Q{q_num}: Transcribe briefly and answer."
                 )
